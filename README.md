@@ -19,11 +19,11 @@ WorkBuddy「Buddy 加油站」的每日自动化：**签到领积分**、**派�
 
 ```text
 本机（一次性）                      GitHub                           外部
-┌──────────────────┐    gh secret   ┌────────────────────┐
-│ refresh_token.py │ ─────────────► │ Secret:            │
-│  读登录态 → 解密 │                │  WB_ACCESS_TOKEN   │
-└──────────────────┘                │  FEISHU_WEBHOOK    │
-                                    └─────────┬──────────┘
+┌──────────────────┐    gh secret   ┌────────────────────────────┐
+│ refresh_token.py │ ─────────────► │ Secret:                    │
+│  读登录态 → 解密 │                │  WORKBUDDY_ACCESS_TOKEN    │
+└──────────────────┘                │  FEISHU_WEBHOOK            │
+                                    └─────────┬──────────────────┘
                                               │ 每天 cron
                                     ┌─────────▼──────────┐        ┌──────────────┐
                                     │ Actions: wb_auto.py│ ─────► │ copilot.     │
@@ -124,10 +124,10 @@ python refresh_token.py
 
 | Name | Secret 里填什么 |
 | --- | --- |
-| `WB_ACCESS_TOKEN` | 第 4 步方式 B 复制的那串字符 |
+| `WORKBUDDY_ACCESS_TOKEN` | 第 4 步方式 B 复制的那串字符 |
 | `FEISHU_WEBHOOK` | 第 3 步拿到的飞书机器人地址 |
 
-> 方式 A 已经自动写入 `WB_ACCESS_TOKEN` 的，这里只需要再填 `FEISHU_WEBHOOK` 一条。
+> 方式 A 已经自动写入 `WORKBUDDY_ACCESS_TOKEN` 的，这里只需要再填 `FEISHU_WEBHOOK` 一条。
 > 填完这个页面应该能看到两条记录（如上面截图所示）。
 
 ### 第 6 步：手动跑一次验证
@@ -145,7 +145,7 @@ python refresh_token.py
 
 | 变量 | 必填 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `WB_ACCESS_TOKEN` | 是 | — | 访问令牌。缺失则直接退出（exit 2） |
+| `WORKBUDDY_ACCESS_TOKEN` | 是 | — | 访问令牌。缺失则直接退出（exit 2） |
 | `FEISHU_WEBHOOK` | 否 | — | 飞书自定义机器人地址。缺失则跳过飞书推送 |
 | `BARK_KEY` | 否 | — | Bark 设备 key。缺失则跳过 Bark 推送 |
 | `BARK_SERVER` | 否 | `https://api.day.app` | 自建 Bark 服务基地址 |
@@ -200,7 +200,7 @@ python refresh_token.py
 | --- | --- |
 | `0` | 签到成功 |
 | `1` | 签到未达成（猫猫失败不在此列） |
-| `2` | 缺少 `WB_ACCESS_TOKEN` |
+| `2` | 缺少 `WORKBUDDY_ACCESS_TOKEN` |
 
 workflow 中脚本以 `exit 0` 收尾，只对未完成项发 `::warning::`，因此一次运行显示绿色不代表签到一定成功——**以日志、step summary 与飞书卡片为准**。
 

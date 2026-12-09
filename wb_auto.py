@@ -481,7 +481,7 @@ def push_bark(server, device_key, checkin_line, buddy_line, overall_ok, aes_key=
 def main():
     # 通过管道写入 Secret 时可能带尾部换行，统一 strip 后再用（HTTP 头会自动去空白，
     # 但放进 Bark 的 JSON body 里就会变成非法设备 key，实测直接 400）
-    token = (os.environ.get("WB_ACCESS_TOKEN") or "").strip()
+    token = (os.environ.get("WORKBUDDY_ACCESS_TOKEN") or "").strip()
     webhook = (os.environ.get("FEISHU_WEBHOOK") or "").strip()
     bark_key = (os.environ.get("BARK_KEY") or "").strip()
     bark_server = (os.environ.get("BARK_SERVER") or "").strip() or DEFAULT_BARK_SERVER
@@ -493,7 +493,7 @@ def main():
     endpoint = (os.environ.get("WB_ENDPOINT") or "").strip() or DEFAULT_ENDPOINT
 
     if not token:
-        log("缺少环境变量 WB_ACCESS_TOKEN（请在本机运行 refresh_token.py 注入 GitHub Secret）")
+        log("缺少环境变量 WORKBUDDY_ACCESS_TOKEN（请在本机运行 refresh_token.py 注入 GitHub Secret）")
         return 2
     if not webhook:
         log("缺少环境变量 FEISHU_WEBHOOK（飞书推送跳过）")

@@ -369,13 +369,13 @@ def main():
         # gh secret set 不带 --body 时才从 stdin 读取；传 "--body -" 会把
         # 字面量 "-" 写进 Secret（gh 2.100.0 实测），导致云端 401。
         proc = subprocess.run(
-            ["gh", "secret", "set", "WB_ACCESS_TOKEN", "--repo", gh_repo],
+            ["gh", "secret", "set", "WORKBUDDY_ACCESS_TOKEN", "--repo", gh_repo],
             input=token.encode("utf-8"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         if proc.returncode != 0:
             raise SystemExit("写入 GitHub Secret 失败：" + proc.stderr.decode("utf-8", "replace"))
-        print("已写入 GitHub Secret WB_ACCESS_TOKEN（仓库 %s）" % gh_repo)
+        print("已写入 GitHub Secret WORKBUDDY_ACCESS_TOKEN（仓库 %s）" % gh_repo)
         return
 
     if gh_repo:
@@ -385,11 +385,11 @@ def main():
     print("  1) 复制下方两个标记之间的 token")
     if gh_repo:
         print("  2) 打开 https://github.com/%s/settings/secrets/actions/new" % gh_repo)
-        print("  3) Name 填 WB_ACCESS_TOKEN，Secret 粘贴 token，保存")
+        print("  3) Name 填 WORKBUDDY_ACCESS_TOKEN，Secret 粘贴 token，保存")
         print("如需自动写入，安装 gh CLI（https://cli.github.com/）后执行 gh auth login")
     else:
         print("  2) 你仓库的 Settings → Secrets and variables → Actions，"
-             "新建 WB_ACCESS_TOKEN 并粘贴")
+             "新建 WORKBUDDY_ACCESS_TOKEN 并粘贴")
     print("\n----- 以下为 token -----")
     print(token)
     print("----- 以上为 token -----")
