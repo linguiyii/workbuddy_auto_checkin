@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import string
 import subprocess
 import sys
 import time
@@ -166,31 +167,71 @@ def find_auth_file():
     return None
 
 
+APP_EXE = "WorkBuddy-app.exe"
+
+
+def _version_key(name):
+    """把 5.12.3 这类目录名变成可比较的元组，非数字段按 -1 处理。"""
+    return [int(part) if part.isdigit() else -1 for part in name.split(".")]
+
+
+def _resolve_electron(path):
+    """安装根目录下的 WorkBuddy.exe 可能只是几百 KB 的启动器。
+
+    这类启动器只负责拉起子进程（实测直接打印 activation-log 后退出），
+    无法在 ELECTRON_RUN_AS_NODE 下执行解密助手；真正的 Electron 主程序在
+    versions/<版本>/WorkBuddy-app.exe，因此优先返回主程序。
+    """
+    root = os.path.dirname(path)
+    versions = os.path.join(root, "versions")
+    if not os.path.isdir(versions):
+        return path
+    try:
+        names = os.listdir(versions)
+    except OSError:
+        return path
+    best_path, best_key = None, None
+    for name in names:
+        if name.startswith("."):  # .5.12.3.stub 之类是更新中转目录，跳过
+            continue
+        for exe_name in (APP_EXE, "WorkBuddy.exe"):
+            candidate = os.path.join(versions, name, exe_name)
+            if os.path.isfile(candidate):
+                key = _version_key(name)
+                if best_key is None or key > best_key:
+                    best_path, best_key = candidate, key
+                break
+    return best_path or path
+
+
+def _launcher_candidates():
+    """启动器可能出现的位置：常见安装目录 + 任意盘符根目录（本机实测在 F:）。"""
+    home = os.path.expanduser("~")
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+    paths = [os.path.join(local, "Programs", "WorkBuddy", "WorkBuddy.exe")]
+    for name in ("ProgramFiles", "ProgramFiles(x86)"):
+        if os.environ.get(name):
+            paths.append(os.path.join(os.environ[name], "WorkBuddy", "WorkBuddy.exe"))
+    if sys.platform == "win32":
+        for letter in string.ascii_uppercase:
+            paths.append("%s:\\WorkBuddy\\WorkBuddy.exe" % letter)
+    return paths
+
+
 def find_runtime():
-    """定位 WorkBuddy 可执行文件：环境变量 → 常见安装目录 → 注册表。"""
+    """定位可执行解密助手的程序：环境变量 → 常见安装目录 → 注册表 → 盘符兜底。"""
     override = os.environ.get("WORKBUDDY_EXE")
     if override:
         if os.path.isfile(override):
-            return os.path.abspath(override)
+            return _resolve_electron(os.path.abspath(override))
         raise SystemExit("WORKBUDDY_EXE 指向的文件不存在")
-    home = os.path.expanduser("~")
-    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
-    candidates = [os.path.join(local, "Programs", "WorkBuddy", "WorkBuddy.exe")]
-    for name in ("ProgramFiles", "ProgramFiles(x86)"):
-        if os.environ.get(name):
-            candidates.append(os.path.join(os.environ[name], "WorkBuddy", "WorkBuddy.exe"))
-    for path in candidates:
+    for path in _launcher_candidates():
         if os.path.isfile(path):
-            return os.path.abspath(path)
+            return _resolve_electron(os.path.abspath(path))
     if sys.platform == "win32":
         found = _registry_runtime()
         if found:
-            return found
-    # 兜底：常见非默认安装位置（含本机实测的 D:\WorkBuddy）
-    for root in ("C:/", "D:/", "E:/"):
-        p = os.path.join(root, "WorkBuddy", "WorkBuddy.exe")
-        if os.path.isfile(p):
-            return os.path.abspath(p)
+            return _resolve_electron(found)
     raise SystemExit("未找到 WorkBuddy 客户端，请设置 WORKBUDDY_EXE 环境变量")
 
 
@@ -211,9 +252,18 @@ def _registry_runtime():
                                 name, _ = winreg.QueryValueEx(entry, "DisplayName")
                                 if not isinstance(name, str) or "workbuddy" not in name.lower():
                                     continue
-                                icon, _ = winreg.QueryValueEx(entry, "DisplayIcon")
-                                if isinstance(icon, str):
-                                    path = icon.split(",")[0].strip().strip('"')
+                                # DisplayIcon 带 ",0" 资源序号；有的安装只写 InstallLocation
+                                for value, suffix in (("DisplayIcon", None),
+                                                      ("InstallLocation", "WorkBuddy.exe")):
+                                    try:
+                                        raw, _ = winreg.QueryValueEx(entry, value)
+                                    except OSError:
+                                        continue
+                                    if not isinstance(raw, str):
+                                        continue
+                                    path = raw.split(",")[0].strip().strip('"')
+                                    if suffix:
+                                        path = os.path.join(path, suffix)
                                     if os.path.isfile(path):
                                         return os.path.abspath(path)
                         except OSError:
@@ -330,6 +380,7 @@ def main():
 
     if gh_repo:
         print("\n[提示] 未检测到 GitHub CLI（gh），无法自动写入 Secret。")
+        print("      Windows 可先 winget install --id GitHub.cli 安装，再 gh auth login。")
     print("\n请手动配置：")
     print("  1) 复制下方两个标记之间的 token")
     if gh_repo:
