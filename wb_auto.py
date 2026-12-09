@@ -395,11 +395,18 @@ def push_bark(server, device_key, checkin_line, buddy_line, overall_ok):
                                "自建服务需同时配置 BARK_SERVER）"
                                % (body.get("code", "未知"), body.get("message", "")))
         except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", "replace")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                body = {"raw": raw[:200]}
+            # 400 一般是 device_key 不对（含尾部换行也会被判无效），把服务端原话带出去
+            detail = body.get("message") or body.get("code") or body.get("raw") or ""
             if e.code >= 500 and attempt < MAX_RETRY:
                 log("  [Bark] HTTP %s，退避后重试（%d/%d）" % (e.code, attempt, MAX_RETRY))
                 time.sleep(2.0 * attempt)
                 continue
-            return False, "HTTP %s" % e.code
+            return False, "HTTP %s%s" % (e.code, ("：" + str(detail)) if detail else "")
         except Exception as e:
             if attempt < MAX_RETRY:
                 log("  [Bark] 请求异常，退避后重试（%d/%d）：%s: %s"
@@ -412,11 +419,13 @@ def push_bark(server, device_key, checkin_line, buddy_line, overall_ok):
 # ---------------------------------------------------------------- 主流程
 
 def main():
-    token = os.environ.get("WB_ACCESS_TOKEN")
-    webhook = os.environ.get("FEISHU_WEBHOOK")
-    bark_key = os.environ.get("BARK_KEY")
-    bark_server = os.environ.get("BARK_SERVER") or DEFAULT_BARK_SERVER
-    endpoint = os.environ.get("WB_ENDPOINT") or DEFAULT_ENDPOINT
+    # 通过管道写入 Secret 时可能带尾部换行，统一 strip 后再用（HTTP 头会自动去空白，
+    # 但放进 Bark 的 JSON body 里就会变成非法设备 key，实测直接 400）
+    token = (os.environ.get("WB_ACCESS_TOKEN") or "").strip()
+    webhook = (os.environ.get("FEISHU_WEBHOOK") or "").strip()
+    bark_key = (os.environ.get("BARK_KEY") or "").strip()
+    bark_server = (os.environ.get("BARK_SERVER") or "").strip() or DEFAULT_BARK_SERVER
+    endpoint = (os.environ.get("WB_ENDPOINT") or "").strip() or DEFAULT_ENDPOINT
 
     if not token:
         log("缺少环境变量 WB_ACCESS_TOKEN（请在本机运行 refresh_token.py 注入 GitHub Secret）")
