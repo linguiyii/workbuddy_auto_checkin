@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 
 DEFAULT_ENDPOINT = "https://copilot.tencent.com"
+DEFAULT_BARK_SERVER = "https://api.day.app"
 REQUEST_TIMEOUT = 20
 MAX_RETRY = 3
 
@@ -357,18 +358,73 @@ def push_feishu(webhook, title, checkin_line, buddy_line, overall_ok):
             return False, "重试 %d 次后仍异常：%s: %s" % (MAX_RETRY, type(e).__name__, e)
 
 
+# ---------------------------------------------------------------- Bark
+
+def push_bark(server, device_key, checkin_line, buddy_line, overall_ok):
+    """推送到 Bark（iOS）。返回 (ok, reason)。
+
+    Bark 侧只有一个动作：POST 一段 JSON 到 <server>/push，成功时 code=200。
+    没有签名校验，失败基本是设备 key 写错、自建服务地址不通或 key 已删除。
+    重试策略与飞书一致：网络异常 / 5xx 退避重试，业务拒绝不重试。
+    """
+    url = server.rstrip("/") + "/push"
+    payload = {
+        "device_key": device_key,
+        "title": "Buddy 加油站 · %s" % ("成功" if overall_ok else "部分失败"),
+        "body": "%s\n%s" % (checkin_line, buddy_line),
+        "group": "Buddy",
+        # 签到失败时用时效性通知，避免被 iOS 静默折叠
+        "level": "active" if overall_ok else "timeSensitive",
+    }
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if repo:
+        payload["url"] = "https://github.com/%s/actions" % repo
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            req = urllib.request.Request(url, data=data, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=15, context=ssl.create_default_context()) as resp:
+                body = json.loads(resp.read().decode("utf-8", "replace"))
+                log("  [Bark] HTTP %s %s" % (resp.status, json.dumps(masked(body), ensure_ascii=False)))
+                if body.get("code") == 200:
+                    return True, ""
+                return False, ("Bark 返回码 %s：%s（检查 Secret BARK_KEY 是否为 App 里的设备 key；"
+                               "自建服务需同时配置 BARK_SERVER）"
+                               % (body.get("code", "未知"), body.get("message", "")))
+        except urllib.error.HTTPError as e:
+            if e.code >= 500 and attempt < MAX_RETRY:
+                log("  [Bark] HTTP %s，退避后重试（%d/%d）" % (e.code, attempt, MAX_RETRY))
+                time.sleep(2.0 * attempt)
+                continue
+            return False, "HTTP %s" % e.code
+        except Exception as e:
+            if attempt < MAX_RETRY:
+                log("  [Bark] 请求异常，退避后重试（%d/%d）：%s: %s"
+                    % (attempt, MAX_RETRY, type(e).__name__, e))
+                time.sleep(2.0 * attempt)
+                continue
+            return False, "重试 %d 次后仍异常：%s: %s" % (MAX_RETRY, type(e).__name__, e)
+
+
 # ---------------------------------------------------------------- 主流程
 
 def main():
     token = os.environ.get("WB_ACCESS_TOKEN")
     webhook = os.environ.get("FEISHU_WEBHOOK")
+    bark_key = os.environ.get("BARK_KEY")
+    bark_server = os.environ.get("BARK_SERVER") or DEFAULT_BARK_SERVER
     endpoint = os.environ.get("WB_ENDPOINT") or DEFAULT_ENDPOINT
 
     if not token:
         log("缺少环境变量 WB_ACCESS_TOKEN（请在本机运行 refresh_token.py 注入 GitHub Secret）")
         return 2
     if not webhook:
-        log("缺少环境变量 FEISHU_WEBHOOK")
+        log("缺少环境变量 FEISHU_WEBHOOK（飞书推送跳过）")
+    if not bark_key:
+        log("缺少环境变量 BARK_KEY（Bark 推送跳过）")
 
     headers = {
         "Accept": "application/json",
@@ -399,10 +455,16 @@ def main():
     if webhook:
         push_ok, push_reason = push_feishu(webhook, "每日自动化", checkin_line, buddy_line, overall_ok)
 
+    # Bark 与飞书互不影响：少配一个不阻断另一个，也都不影响签到结论
+    bark_ok, bark_reason = None, "未配置（缺少 BARK_KEY，本次不推送）"
+    if bark_key:
+        bark_ok, bark_reason = push_bark(bark_server, bark_key, checkin_line, buddy_line, overall_ok)
+
     result = {
         "checkin": {"ok": checkin_ok, **checkin},
         "buddy": {k: v for k, v in buddy.items() if k != "notes"},
         "push": {"ok": push_ok, "reason": push_reason},
+        "bark": {"ok": bark_ok, "reason": bark_reason},
         "overall_ok": overall_ok,
     }
     print("RESULT_JSON " + json.dumps(result, ensure_ascii=False))
@@ -411,13 +473,21 @@ def main():
     result_file = os.environ.get("WB_RESULT_FILE")
     if result_file:
         try:
-            push_line = ("✅ 已推送到飞书" if push_ok
-                         else "❌ 推送失败：%s" % push_reason)
+            def push_cell(ok, reason, name):
+                if ok:
+                    return "✅ 已推送到%s" % name
+                if ok is None:  # 没配置不等于失败
+                    return "— %s" % reason
+                return "❌ 推送失败：%s" % reason
+
+            push_line = push_cell(push_ok, push_reason, "飞书")
+            bark_line = push_cell(bark_ok, bark_reason, "Bark")
             with open(result_file, "w", encoding="utf-8") as f:
                 f.write("| 项目 | 结论 |\n| --- | --- |\n")
                 f.write("| 签到 | %s |\n" % checkin_line)
                 f.write("| 猫猫旅行 | %s |\n" % buddy_line)
                 f.write("| 飞书推送 | %s |\n" % push_line)
+                f.write("| Bark 推送 | %s |\n" % bark_line)
                 f.write("| 整体 | %s |\n" % ("成功（签到已达成）" if overall_ok else "失败（签到未达成）"))
         except OSError as e:
             log("结果文件写入失败：%s" % e)
