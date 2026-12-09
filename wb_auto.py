@@ -487,6 +487,9 @@ def main():
     bark_server = (os.environ.get("BARK_SERVER") or "").strip() or DEFAULT_BARK_SERVER
     bark_aes_raw = (os.environ.get("BARK_AES_KEY") or "").strip()
     bark_cipher = aes_key_bytes(bark_aes_raw) if bark_aes_raw else None
+    # 每天只推一条：标记由 workflow 通过 artifact 维护，这里只读
+    notified_today = (os.environ.get("WB_NOTIFIED_TODAY") or "").strip() == "1"
+    notify_marker = os.environ.get("WB_NOTIFY_MARKER")
     endpoint = (os.environ.get("WB_ENDPOINT") or "").strip() or DEFAULT_ENDPOINT
 
     if not token:
@@ -521,16 +524,36 @@ def main():
     checkin_line = ("✅ " if checkin_ok else "❌ ") + checkin["report"]
     buddy_line = ("🐱 " + buddy.get("report", "")) if buddy.get("report") else "🐱 无结论"
 
+    # 每天只推一条：今天已有一次成功推送、且本轮签到正常 → 静默跳过。
+    # 签到失败不跳过，否则失败会被当成“今天已经推过了”而永远没人知道。
+    skip_reason = ""
+    if notified_today and overall_ok:
+        skip_reason = "跳过（今日已成功推送过，按每天一条处理）"
+        log("  [推送] %s" % skip_reason)
+
     # 推送状态与业务结论分开呈现：失败原因可诊断，但不污染签到结论
     push_ok, push_reason = None, "未配置（缺少 FEISHU_WEBHOOK，本次不推送）"
-    if webhook:
+    if skip_reason:
+        push_reason = skip_reason
+    elif webhook:
         push_ok, push_reason = push_feishu(webhook, "每日自动化", checkin_line, buddy_line, overall_ok)
 
     # Bark 与飞书互不影响：少配一个不阻断另一个，也都不影响签到结论
     bark_ok, bark_reason = None, "未配置（缺少 BARK_KEY，本次不推送）"
-    if bark_key:
+    if skip_reason:
+        bark_reason = skip_reason
+    elif bark_key:
         bark_ok, bark_reason = push_bark(bark_server, bark_key, checkin_line,
                                          buddy_line, overall_ok, bark_cipher)
+
+    # 任一通道真的发出去，才落下今日标记；推送失败的仍留空，下一轮还能补推
+    if notify_marker and (push_ok or bark_ok):
+        try:
+            with open(notify_marker, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"checkin": checkin_line, "buddy": buddy_line},
+                                   ensure_ascii=False))
+        except OSError as e:
+            log("推送标记写入失败：%s" % e)
 
     result = {
         "checkin": {"ok": checkin_ok, **checkin},
@@ -538,6 +561,7 @@ def main():
         "push": {"ok": push_ok, "reason": push_reason},
         "bark": {"ok": bark_ok, "reason": bark_reason,
                  "encrypted": bool(bark_key and bark_cipher)},
+        "notify": {"already_sent_today": notified_today, "skipped": bool(skip_reason)},
         "overall_ok": overall_ok,
     }
     print("RESULT_JSON " + json.dumps(result, ensure_ascii=False))

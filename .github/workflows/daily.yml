@@ -59,6 +59,20 @@ jobs:
             --quiet --disable-pip-version-check pycryptodome \
             || echo "::warning::pycryptodome 安装失败，Bark 加密将报错（签到不受影响）"
 
+      - name: 计算 UTC 日期
+        id: day
+        # 三个时段都落在同一个 UTC 日期（北京 08:10 / 14:10 / 20:10），用它做“每天”的边界
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: 查询今日推送标记
+        id: notified
+        # 用 cache 当跨运行状态位：同一 key 命中 = 今天已经成功推送过一次
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/bark_notified.txt
+          key: bark-notified-${{ steps.day.outputs.today }}
+          lookup-only: true
+
       - name: 执行签到与派猫猫
         id: run
         env:
@@ -67,6 +81,8 @@ jobs:
           BARK_KEY: ${{ secrets.BARK_KEY }}
           BARK_SERVER: ${{ secrets.BARK_SERVER }}
           BARK_AES_KEY: ${{ secrets.BARK_AES_KEY }}
+          WB_NOTIFIED_TODAY: ${{ steps.notified.outputs.cache-hit == 'true' && '1' || '0' }}
+          WB_NOTIFY_MARKER: ${{ runner.temp }}/bark_notified.txt
           WB_ENDPOINT: https://copilot.tencent.com
           WB_RESULT_FILE: ${{ runner.temp }}/wb_result.json
         run: |
@@ -83,6 +99,26 @@ jobs:
             echo "::warning::本轮存在未完成项，详见上方日志与飞书卡片"
           fi
           exit 0
+
+      - name: 落盘今日推送标记
+        if: always()
+        id: marker
+        run: |
+          if [ -f "${{ runner.temp }}/bark_notified.txt" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 保存今日推送标记
+        id: save
+        if: steps.marker.outputs.exists == 'true'
+        # 同一天重复保存会报“已存在”，属于预期情况，不影响结论
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/bark_notified.txt
+          key: bark-notified-${{ steps.day.outputs.today }}
 
       - name: 汇总
         if: always()
