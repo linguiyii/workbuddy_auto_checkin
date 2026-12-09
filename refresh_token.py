@@ -388,9 +388,8 @@ def main():
         print("  3) Name 填 WB_ACCESS_TOKEN，Secret 粘贴 token，保存")
         print("如需自动写入，安装 gh CLI（https://cli.github.com/）后执行 gh auth login")
     else:
-        print("  2) GitHub Actions 版：你仓库的 Settings → Secrets and variables → Actions，"
+        print("  2) 你仓库的 Settings → Secrets and variables → Actions，"
              "新建 WB_ACCESS_TOKEN 并粘贴")
-        print("     WPS 金山文档版：「签到自动化」表的 B1 单元格粘贴")
     print("\n----- 以下为 token -----")
     print(token)
     print("----- 以上为 token -----")

@@ -307,7 +307,7 @@ def run_buddy(headers, endpoint):
 def push_feishu(webhook, title, checkin_line, buddy_line, overall_ok):
     """推送到飞书自定义机器人。返回 (ok, reason)。
 
-    重试策略与业务请求、WPS 版保持一致：
+    重试策略与业务请求保持一致：
       - 网络异常 / HTTP 5xx → 自动重试（最多 MAX_RETRY 次，退避），瞬时故障自愈
       - 飞书业务拒绝（19001 地址无效、机器人开启签名校验等）→ 不重试（重试无用），
         原因带改法返回，写入结果供 step summary 展示

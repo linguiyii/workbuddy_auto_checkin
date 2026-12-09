@@ -4,18 +4,8 @@ WorkBuddy「Buddy 加油站」的每日自动化：**签到领积分**、**派�
 
 跑在 GitHub Actions 上，按 cron 每天定时执行，不需要任何常开设备。
 
-> **两种运行方式，签到逻辑完全一致，二选一：**
->
-> | | GitHub Actions 版（本 README） | [WPS 金山文档版](wps/README.md) |
-> | --- | --- | --- |
-> | 适合 | 习惯 GitHub 的用户 | **不想碰 GitHub / 零命令行** 的用户 |
-> | 托管 | GitHub Actions 免费定时任务 | 金山文档智能表格脚本 + 免费定时任务 |
-> | 配置 | Fork 仓库 + 填两个 Secret | 建表格 → 粘脚本 → 填两个单元格 |
-> | 结果 | Actions 日志 / 飞书卡片 | 直接回写表格 / 飞书卡片 |
->
-> 两种版本的 token 都由本机导出一次（[第 4 步](#第-4-步导出登录凭证二选一)）：
-> 装了 Python 就跑 `refresh_token.py`；没装 Python 直接下载仓库里的
-> **`refresh_token.exe`** 双击运行，无需任何环境。
+> 首次配置需要在本机导出一次登录凭证（[第 4 步](#第-4-步导出登录凭证)），
+> 之后每天由 GitHub Actions 自动执行，本机关机也不影响。
 
 ## 特性
 
@@ -58,7 +48,7 @@ WorkBuddy「Buddy 加油站」的每日自动化：**签到领积分**、**派�
 - 一个 GitHub 账号
 - 一台装过 WorkBuddy **并且登录过**的电脑（只在配置时用一次）
 - 一个飞书群（自己建一个只有自己的也行），用来收消息
-- 电脑上有 Python 3.8+（没有也行——用仓库里的 `refresh_token.exe`，见第 4 步）
+- 电脑上有 Python 3.8+（脚本零第三方依赖）
 
 ### 容易搞混的一点，先说清楚
 
@@ -96,12 +86,9 @@ WorkBuddy「Buddy 加油站」的每日自动化：**签到领积分**、**派�
 2. 群设置 → **群机器人** → **添加机器人** → **自定义机器人**
 3. 复制它给你的地址，形如 `https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx`
 
-### 第 4 步：导出登录凭证（二选一）
+### 第 4 步：导出登录凭证
 
-**先选运行形式：**
-
-- **没装 Python？** 直接双击仓库里的 **`refresh_token.exe`**（用法与 `.py` 完全一致，把下面命令里的 `python refresh_token.py` 换成 `refresh_token.exe` 即可）。首次运行 Windows SmartScreen 可能拦截，点 **更多信息 → 仍要运行**。
-- 装了 Python：继续往下按命令操作（脚本零第三方依赖，只需 Python 3.8+）。
+需要 Python 3.8+（脚本零第三方依赖）。两种方式任选：
 
 **方式 A：电脑上装了 gh CLI —— 自动写入，最省事**
 
@@ -159,9 +146,13 @@ python refresh_token.py
 | 变量 | 必填 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `WB_ACCESS_TOKEN` | 是 | — | 访问令牌。缺失则直接退出（exit 2） |
-| `FEISHU_WEBHOOK` | 建议 | — | 飞书自定义机器人地址。缺失则不推送，仅打印日志 |
+| `FEISHU_WEBHOOK` | 否 | — | 飞书自定义机器人地址。缺失则跳过飞书推送 |
+| `BARK_KEY` | 否 | — | Bark 设备 key。缺失则跳过 Bark 推送 |
+| `BARK_SERVER` | 否 | `https://api.day.app` | 自建 Bark 服务基地址 |
+| `BARK_AES_KEY` | 否 | — | 配置后 Bark 正文改发 AES-256-CBC 密文（需 pycryptodome） |
 | `WB_ENDPOINT` | 否 | `https://copilot.tencent.com` | 接口地址 |
 | `WB_RESULT_FILE` | 否 | — | 写入 Markdown 汇总表，供 Actions 的 step summary 使用 |
+| `WB_NOTIFIED_TODAY` / `WB_NOTIFY_MARKER` | 否 | — | 每日一条推送的门控与标记文件，由 workflow 内部传入 |
 
 ### 本机侧（`refresh_token.py`）
 
@@ -170,7 +161,7 @@ python refresh_token.py
 | `WORKBUDDY_AUTH_FILE` | 覆盖凭据文件路径。用于非默认安装或凭据位置变动 |
 | `WORKBUDDY_EXE` | 覆盖客户端可执行文件路径。自动探测失败时使用 |
 
-凭据文件按 `%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\workbuddy-desktop.info` 探测；客户端按 `WORKBUDDY_EXE` → `%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe` → 常见盘根目录 → 注册表 `DisplayIcon` 的顺序探测。
+凭据文件按 `%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\workbuddy-desktop.info` 探测；客户端按 `WORKBUDDY_EXE` → 常见安装目录 → 任意盘符根目录 → 注册表 `DisplayIcon`/`InstallLocation` 的顺序探测。若装的是 5.x 启动器布局，会自动改用 `versions/<版本>/WorkBuddy-app.exe`（真正的 Electron 主程序，启动器无法执行解密助手）。
 
 ### 解密助手的超时策略
 
@@ -234,13 +225,9 @@ POST /v2/activity/growth/buddy/travel/depart     派出一趟
 ```text
 wb_auto.py                    云端执行主体：签到、领奖、派出、推送
 refresh_token.py              本机一次性操作：导出 token / 写入 Secret
-refresh_token.exe             上者的免 Python 打包版（Windows x64，双击即用）
+bark_decrypt.py               本机可选：解密 Bark 密文推送
 .github/workflows/daily.yml   cron 定义与执行步骤
-wps/                          WPS 金山文档版（脚本 + 说明，见 wps/README.md）
 ```
-
-> `refresh_token.exe` 由 `refresh_token.py` 经 PyInstaller 打包（零第三方依赖），
-> 每次改动 `.py` 后需要重新构建。未做代码签名，SmartScreen 的提示属正常现象。
 
 ## 安全设计
 
@@ -252,7 +239,7 @@ wps/                          WPS 金山文档版（脚本 + 说明，见 wps/RE
 
 ## 常见问题
 
-**令牌过期** — token 由客户端签发，有效期约 28 天（`expiresIn` 2419200）。日志或飞书出现「认证被拒」时，本机重跑 `python refresh_token.py --gh-repo OWNER/REPO` 覆盖即可（`OWNER/REPO` 换成你自己的仓库；exe 同理：`refresh_token.exe --gh-repo OWNER/REPO`）。
+**令牌过期** — token 由客户端签发，有效期约 28 天（`expiresIn` 2419200）。日志或飞书出现「认证被拒」时，本机重跑 `python refresh_token.py --gh-repo OWNER/REPO` 覆盖即可（`OWNER/REPO` 换成你自己的仓库）。
 
 **fork 之后 Actions 页签是空的** — fork 来的仓库默认不启用 Actions。进 Actions 页签，点页面中间的 **I understand my workflows, go ahead and enable them** 启用一次即可。
 
