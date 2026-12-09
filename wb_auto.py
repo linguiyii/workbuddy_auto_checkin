@@ -11,13 +11,22 @@
 凭证来自 GitHub Secret（由本机 refresh_token.py 注入），只读环境变量，不落盘、不打日志。
 """
 
+import base64
+import hashlib
 import json
 import os
+import re
 import ssl
 import sys
 import time
 import urllib.error
 import urllib.request
+
+# 本机用 GBK 控制台调试时，打印 emoji 会抛 UnicodeEncodeError；降级成替换字符即可
+try:
+    sys.stdout.reconfigure(errors="replace")
+except (AttributeError, ValueError):
+    pass
 
 DEFAULT_ENDPOINT = "https://copilot.tencent.com"
 DEFAULT_BARK_SERVER = "https://api.day.app"
@@ -360,18 +369,69 @@ def push_feishu(webhook, title, checkin_line, buddy_line, overall_ok):
 
 # ---------------------------------------------------------------- Bark
 
-def push_bark(server, device_key, checkin_line, buddy_line, overall_ok):
+CIPHER_PREFIX = "aes256cbc:"
+
+
+def aes_key_bytes(raw):
+    """把 Secret 里的字符串规范成 32 字节密钥。
+
+    支持三种写法，避免用户为了格式反复踩坑：
+      - 64 位十六进制（openssl 风格）
+      - base64（解码后正好 32 字节）
+      - 任意口令 → SHA-256 派生 32 字节
+    """
+    text = (raw or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{64}", text):
+        return bytes.fromhex(text)
+    try:
+        decoded = base64.b64decode(text, validate=True)
+        if len(decoded) == 32:
+            return decoded
+    except Exception:
+        pass
+    return hashlib.sha256(text.encode("utf-8")).digest()
+
+
+def encrypt_text(text, key):
+    """AES-256-CBC + PKCS7，输出 base64(iv || ciphertext)。
+
+    IV 每条消息随机；Base64 之外加 CIPHER_PREFIX 前缀，便于接收端识别
+    （密文与明文混在一起时不会解密错）。
+    """
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import pad
+    iv = os.urandom(16)
+    cipher = AES.new(key, AES.MODE_CBC, iv)
+    blob = iv + cipher.encrypt(pad(text.encode("utf-8"), AES.block_size))
+    return CIPHER_PREFIX + base64.b64encode(blob).decode("ascii")
+
+
+def push_bark(server, device_key, checkin_line, buddy_line, overall_ok, aes_key=None):
     """推送到 Bark（iOS）。返回 (ok, reason)。
 
     Bark 侧只有一个动作：POST 一段 JSON 到 <server>/push，成功时 code=200。
     没有签名校验，失败基本是设备 key 写错、自建服务地址不通或 key 已删除。
     重试策略与飞书一致：网络异常 / 5xx 退避重试，业务拒绝不重试。
+
+    传入 aes_key（32 字节）时，正文与标题改发密文：Bark 服务器与 APNs
+    只能看到 base64，需在本地用 bark_decrypt.py 解回明文。
     """
     url = server.rstrip("/") + "/push"
+    title = "Buddy 加油站 · %s" % ("成功" if overall_ok else "部分失败")
+    body = "%s\n%s" % (checkin_line, buddy_line)
+    if aes_key:
+        try:
+            body = encrypt_text(body, aes_key)
+            # 标题也擦掉成功/失败字样，否则分组标题仍会泄露结论
+            title = "Buddy 加油站"
+            log("  [Bark] 正文已加密（AES-256-CBC/PKCS7）")
+        except Exception as e:
+            return False, ("加密失败：%s: %s（检查 Secret BARK_AES_KEY 格式，"
+                           "或确认 runner 已安装 pycryptodome）" % (type(e).__name__, e))
     payload = {
         "device_key": device_key,
-        "title": "Buddy 加油站 · %s" % ("成功" if overall_ok else "部分失败"),
-        "body": "%s\n%s" % (checkin_line, buddy_line),
+        "title": title,
+        "body": body,
         "group": "Buddy",
         # 签到失败时用时效性通知，避免被 iOS 静默折叠
         "level": "active" if overall_ok else "timeSensitive",
@@ -425,6 +485,8 @@ def main():
     webhook = (os.environ.get("FEISHU_WEBHOOK") or "").strip()
     bark_key = (os.environ.get("BARK_KEY") or "").strip()
     bark_server = (os.environ.get("BARK_SERVER") or "").strip() or DEFAULT_BARK_SERVER
+    bark_aes_raw = (os.environ.get("BARK_AES_KEY") or "").strip()
+    bark_cipher = aes_key_bytes(bark_aes_raw) if bark_aes_raw else None
     endpoint = (os.environ.get("WB_ENDPOINT") or "").strip() or DEFAULT_ENDPOINT
 
     if not token:
@@ -467,13 +529,15 @@ def main():
     # Bark 与飞书互不影响：少配一个不阻断另一个，也都不影响签到结论
     bark_ok, bark_reason = None, "未配置（缺少 BARK_KEY，本次不推送）"
     if bark_key:
-        bark_ok, bark_reason = push_bark(bark_server, bark_key, checkin_line, buddy_line, overall_ok)
+        bark_ok, bark_reason = push_bark(bark_server, bark_key, checkin_line,
+                                         buddy_line, overall_ok, bark_cipher)
 
     result = {
         "checkin": {"ok": checkin_ok, **checkin},
         "buddy": {k: v for k, v in buddy.items() if k != "notes"},
         "push": {"ok": push_ok, "reason": push_reason},
-        "bark": {"ok": bark_ok, "reason": bark_reason},
+        "bark": {"ok": bark_ok, "reason": bark_reason,
+                 "encrypted": bool(bark_key and bark_cipher)},
         "overall_ok": overall_ok,
     }
     print("RESULT_JSON " + json.dumps(result, ensure_ascii=False))

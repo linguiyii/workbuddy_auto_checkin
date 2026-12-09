@@ -45,6 +45,20 @@ jobs:
           "$PY" -c 'import sys; print("使用解释器:", sys.executable, sys.version.split()[0])'
           echo "python_path=$PY" >> "$GITHUB_OUTPUT"
 
+      - name: 安装 Bark 加密依赖
+        # 只有配了 BARK_AES_KEY 才需要 pycryptodome；装不上也不阻断签到
+        env:
+          BARK_AES_KEY: ${{ secrets.BARK_AES_KEY }}
+        run: |
+          set -uo pipefail
+          if [ -z "${BARK_AES_KEY:-}" ]; then
+            echo "未配置 BARK_AES_KEY，跳过依赖安装"
+            exit 0
+          fi
+          "${{ steps.py.outputs.python_path }}" -m pip install \
+            --quiet --disable-pip-version-check pycryptodome \
+            || echo "::warning::pycryptodome 安装失败，Bark 加密将报错（签到不受影响）"
+
       - name: 执行签到与派猫猫
         id: run
         env:
@@ -52,6 +66,7 @@ jobs:
           FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
           BARK_KEY: ${{ secrets.BARK_KEY }}
           BARK_SERVER: ${{ secrets.BARK_SERVER }}
+          BARK_AES_KEY: ${{ secrets.BARK_AES_KEY }}
           WB_ENDPOINT: https://copilot.tencent.com
           WB_RESULT_FILE: ${{ runner.temp }}/wb_result.json
         run: |
